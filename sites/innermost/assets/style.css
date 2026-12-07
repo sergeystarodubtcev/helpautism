@@ -222,3 +222,11 @@ body.menu-open .burger span:last-child { transform: translateY(-4.5px) rotate(-4
   .foot-grid { grid-template-columns: 1fr; gap: 26px; }
   .proj h3 { font-size: 22px; }
 }
+
+article .content { display: flow-root; }
+article .content .ha-editor-image-left { float: left; max-width: 50%; margin: 0 1em .75em 0; }
+article .content .ha-editor-image-right { float: right; max-width: 50%; margin: 0 0 .75em 1em; }
+article .content img[width] { max-width: 100%; height: auto; }
+@media (max-width: 600px) {
+  article .content :is(.ha-editor-image-left, .ha-editor-image-right) { float: none; max-width: 100%; margin: 0 0 1em; }
+}

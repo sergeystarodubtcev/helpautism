@@ -241,7 +241,7 @@ def modernize(text, rel):
     if rel == "index.html":
         img = relurl(rel, mapu(SETTINGS.get("hero_image") or "/wp-content/uploads/2020/03/3248611.jpg"))
         hero = ('<div class="ha-hero">'
-                '<span class="ha-hero__eyebrow">ВРООИ · Воронеж</span>'
+                '<span class="ha-hero__eyebrow">ВРООИ</span>'
                 '<h1 class="ha-hero__title"><span>Искра</span> <span>Надежды</span></h1>'
                 '<p class="ha-hero__lead">Помогаем детям и взрослым с аутизмом и их семьям: занятия, поддержка родителей, '
                 'правовая помощь, инклюзивные проекты.</p></div>')
@@ -585,7 +585,7 @@ FOOTER = (
     '<li><a href="mailto:helpautismvrn@yandex.ru">helpautismvrn@yandex.ru</a></li>'
     '<li><a href="mailto:iskranadezhdy@helpautism.ru">iskranadezhdy@helpautism.ru</a></li></ul></div>'
     '<div><h4>Где мы занимаемся</h4><ul class="ha-footer__list">'
-    '<li>ул. Средне-Московская, 14</li><li>ул. Хользунова, 74 (вход со двора)</li><li>ул. Переверткина, 11 (вход с торца)</li><li>ул. Туполева, 39 (вход с торца)</li></ul></div>'
+    '<li>ул. Средне-Московская, 14</li><li>ул. Хользунова, 74 (вход со двора)</li><li>ул. Переверткина, 11 (вход с торца)</li><li>Ленинский проспект, 6/2 (вход со двора)</li></ul></div>'
     '<div><h4>Разделы</h4><ul class="ha-footer__list">'
     '<li><a href="https://helpautism.ru/category/news/">Новости</a></li>'
     '<li><a href="https://helpautism.ru/category/deyatelnost/">Деятельность</a></li>'
@@ -622,6 +622,40 @@ def pipeline(text, rel):
 def page_out(path):
     rel = path.strip("/")
     return (rel + "/index.html") if rel else "index.html"
+
+
+PARTNER_LOGOS = {
+    "obraz-budushchego.jpg": "АНО «Образ Будущего»",
+    "vklad-v-budushchee.png": "Вклад в будущее",
+    "trodat.jpeg": "Trodat",
+    "rus.jpg": "Фонд продовольствия «Русь»",
+    "public-chamber.png": "Общественная палата Воронежской области",
+    "voronezh-region.jpg": "Воронежская область",
+    "nikitinka.jpg": "Никитинская библиотека",
+    "absolute-aid.jpg": "Абсолют-Помощь",
+    "innermost-man.png": "Сокровенный человек",
+    "magnit.png": "Магнит",
+    "yandex.jpg": "Яндекс",
+    "presidential-grants.png": "Фонд президентских грантов",
+    "voronezh-regional-branch.png": "ВОРДИ, Воронежское региональное отделение",
+    "mse.jpg": "Главное бюро медико-социальной экспертизы по Воронежской области",
+}
+
+
+def update_partner_logos(home):
+    def replace_list(match):
+        logo_list = re.sub(
+            r'<a\b[^>]*href="([^"]*)"[^>]*>\s*(<img\b[^>]*>)\s*</a>',
+            lambda link: "" if "outfund.ru" in link[1] else link[2],
+            match[2],
+        )
+        new_logos = "\n".join(
+            f'<img src="/assets/partners/{filename}" alt="{esc(name)}" class="one-client" loading="lazy">'
+            for filename, name in PARTNER_LOGOS.items()
+        )
+        return match[1] + logo_list + new_logos + match[3]
+
+    return re.sub(r'(<div class="client-list"><div[^>]*>)(.*?)(</div></div>)', replace_list, home, count=1, flags=re.S)
 
 
 def main():
@@ -762,6 +796,7 @@ def main():
     # 5. главная: оригинальная главная + свежие новости
     home = read(os.path.join(A2020, "index.html"))
     home = replace_header(home, site)
+    home = update_partner_logos(home)
     news = [p for p in posts if "news" in p.get("categories", [])][:6] or posts[:6]
     grid = ('<div class="ha-grid ha-grid--home">' + "".join(card(p, site) for p in news) + "</div>"
             f'<div class="ha-more"><a class="ha-btn ha-btn--ghost" href="{absu("/category/news/")}">Все новости</a></div>')
@@ -796,7 +831,7 @@ def main():
               f'<link rel="canonical" href="{SITE_URL}{new}"><title>Переход…</title><a href="{target}" target="_blank" rel="noopener">Перейти</a>')
 
     # 6. служебное
-    for sub in ("fonts", "vendor"):
+    for sub in ("fonts", "vendor", "partners"):
         shutil.copytree(os.path.join(ROOT, "assets", sub), os.path.join(OUT, "assets", sub), dirs_exist_ok=True)
     for f in ("enhance.css", "config.js"):
         if os.path.exists(os.path.join(ROOT, "assets", f)):

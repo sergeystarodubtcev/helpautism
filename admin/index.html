@@ -67,6 +67,10 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
 .editor { min-height: 420px; padding: 20px 22px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 var(--r) var(--r); font-size: 17px; line-height: 1.7; color: var(--text); }
 .editor:empty::before { content: "Текст новости…"; color: var(--muted); }
 .editor img { max-width: 100%; height: auto; border-radius: 10px; }
+.editor { display: flow-root; }
+.editor .ha-editor-image-left { float: left; max-width: 50%; margin: 0 1em .75em 0; }
+.editor .ha-editor-image-right { float: right; max-width: 50%; margin: 0 0 .75em 1em; }
+#image-width { width: 5em; }
 .editor h2, .editor h3 { margin: 1.2em 0 .5em; }
 .editor blockquote { border-left: 2px solid var(--ink); margin: 18px 0; padding: 2px 0 2px 18px; color: var(--ink); }
 .side .box { border: 1px solid var(--line); border-radius: var(--r); padding: 18px; margin-bottom: 16px; }
@@ -233,7 +237,10 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
           <span class="sep"></span>
           <button data-c="insertUnorderedList" title="Список">• Список</button>
           <button data-c="insertOrderedList" title="Нумерованный список">1. Список</button>
-          <button data-c="formatBlock" data-v="BLOCKQUOTE" title="Цитата">“ ”</button>
+          <button data-x="quote" title="Включить или убрать цитату">“ ”</button>
+          <button data-c="justifyLeft" title="Абзац по левому краю">По левому краю</button>
+          <button data-c="justifyCenter" title="Абзац по центру">По центру</button>
+          <button data-c="justifyRight" title="Абзац по правому краю">По правому краю</button>
           <span class="sep"></span>
           <button data-x="link" title="Ссылка">Ссылка</button>
           <button data-x="image" title="Вставить фото">Фото</button>
@@ -241,6 +248,14 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
           <button data-c="removeFormat" title="Убрать оформление">✕ Оформление</button>
         </div>
         <div class="editor" id="e-content" contenteditable="true"></div>
+        <div class="tb hidden" id="image-format">
+          <label>Фото <select id="image-align">
+            <option value="">Отдельной строкой</option>
+            <option value="left">Слева в тексте</option>
+            <option value="right">Справа в тексте</option>
+          </select></label>
+          <label>Ширина <input id="image-width" type="number" min="1" max="1600" placeholder="Авто"> px</label>
+        </div>
         <p class="hint">Изменения появятся на сайте примерно через 2–3 минуты после сохранения.</p>
       </div>
       <aside class="side">
@@ -520,6 +535,7 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
   function showEditor() { $("#v-list").classList.add("hidden"); $("#v-edit").classList.remove("hidden"); scrollTo(0, 0); }
 
   function fill(doc, file) {
+    selectEditorImage(null);
     state.file = file || ""; state.doc = doc;
     $("#e-title").value = doc.title || "";
     $("#e-date").value = doc.date || new Date().toISOString().slice(0, 10);
@@ -556,8 +572,11 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
   function clean(h) {
     var d = document.createElement("div"); d.innerHTML = h;
     $$("*", d).forEach(function (el) {
-      var keep = { A: ["href", "target"], IMG: ["src", "alt"], IFRAME: ["src", "allowfullscreen"], TD: ["colspan", "rowspan"], TH: ["colspan", "rowspan"] }[el.tagName] || [];
+      var alignment = /^(P|DIV|H[2-6]|LI|BLOCKQUOTE)$/.test(el.tagName) ? el.style.textAlign : "";
+      var keep = { A: ["href", "target"], IMG: ["src", "alt", "width"], IFRAME: ["src", "allowfullscreen"], TD: ["colspan", "rowspan"], TH: ["colspan", "rowspan"] }[el.tagName] || [];
       Array.prototype.slice.call(el.attributes).forEach(function (a) { if (keep.indexOf(a.name) < 0 && a.name !== "class") el.removeAttribute(a.name); });
+      if (/^(left|center|right)$/.test(alignment)) el.style.textAlign = alignment;
+      if (el.tagName === "IMG" && el.hasAttribute("width") && !/^[1-9][0-9]{0,3}$/.test(el.getAttribute("width"))) el.removeAttribute("width");
       if (el.tagName === "SPAN" && !el.attributes.length) el.replaceWith.apply(el, el.childNodes);
       if (/^(SCRIPT|STYLE|META|LINK|FONT)$/.test(el.tagName)) el.remove();
     });
@@ -566,7 +585,11 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
     var out = document.createElement("div"), p = null;
     Array.prototype.slice.call(d.childNodes).forEach(function (n) {
       var inline = n.nodeType === 3 || (n.nodeType === 1 && INLINE.test(n.tagName) && n.tagName !== "IMG");
-      if (n.nodeType === 1 && n.tagName === "DIV") { var q = document.createElement("p"); q.innerHTML = n.innerHTML; n = q; inline = false; }
+      if (n.nodeType === 1 && n.tagName === "DIV" && !n.querySelector("p,div,figure,blockquote,ul,ol,table,h2,h3,h4,h5,h6")) {
+        var q = document.createElement("p"); q.style.textAlign = n.style.textAlign;
+        if (!q.style.cssText) q.removeAttribute("style");
+        q.append.apply(q, n.childNodes); n = q; inline = false;
+      }
       if (inline) {
         if (n.nodeType === 3 && !n.textContent.trim() && !p) return;
         if (!p) { p = document.createElement("p"); out.appendChild(p); }
@@ -577,12 +600,67 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
   }
   try { document.execCommand("defaultParagraphSeparator", false, "p"); } catch (e) {}
 
+  var editor = $("#e-content"), selectedImage = null;
+  function enclosingQuote(node) {
+    var el = node.nodeType === 1 ? node : node.parentElement;
+    var quote = el && el.closest("blockquote");
+    return quote && editor.contains(quote) ? quote : null;
+  }
+  function toggleQuote() {
+    var selection = window.getSelection();
+    if (!selection.rangeCount) return;
+    var range = selection.getRangeAt(0);
+    if (!editor.contains(range.commonAncestorContainer)) return;
+    var quote = enclosingQuote(range.commonAncestorContainer);
+    var quotes = $$("blockquote", editor).filter(function (existing) { return range.intersectsNode(existing); });
+    if (!quote && quotes.length && selection.toString().trim() === quotes[0].textContent.trim()) quote = quotes[0];
+    if (!quote) {
+      if (!quotes.length) document.execCommand("formatBlock", false, "<blockquote>");
+      return;
+    }
+    // Keep headings and paragraphs when removing the quotation, including imported quotes.
+    while (enclosingQuote(quote.parentNode)) quote = enclosingQuote(quote.parentNode);
+    var body = document.createElement("div");
+    body.innerHTML = quote.innerHTML;
+    $$("blockquote", body).forEach(function (nested) { nested.replaceWith.apply(nested, nested.childNodes); });
+    body.innerHTML = clean(body.innerHTML) || "<p><br></p>";
+    var first = body.firstChild, last = body.lastChild;
+    quote.replaceWith.apply(quote, body.childNodes);
+    range.setStartBefore(first);
+    range.setEndAfter(last);
+    selection.removeAllRanges();
+    selection.addRange(range);
+  }
+
+  function selectEditorImage(image) {
+    selectedImage = image;
+    $("#image-format").classList.toggle("hidden", !image);
+    if (!image) return;
+    var box = image.closest("figure") || image;
+    $("#image-align").value = box.classList.contains("ha-editor-image-left") ? "left" :
+      box.classList.contains("ha-editor-image-right") ? "right" : "";
+    $("#image-width").value = image.getAttribute("width") || "";
+  }
+  editor.addEventListener("click", function (e) { selectEditorImage(e.target.closest("img")); });
+  $("#image-align").addEventListener("change", function () {
+    if (!editor.contains(selectedImage)) return;
+    var box = selectedImage.closest("figure") || selectedImage;
+    box.classList.toggle("ha-editor-image-left", this.value === "left");
+    box.classList.toggle("ha-editor-image-right", this.value === "right");
+  });
+  $("#image-width").addEventListener("change", function () {
+    if (!editor.contains(selectedImage) || !this.checkValidity()) return;
+    if (this.value) selectedImage.setAttribute("width", Math.round(this.valueAsNumber));
+    else selectedImage.removeAttribute("width");
+  });
+
   // панель форматирования
   $("#tb").addEventListener("mousedown", function (e) { if (e.target.closest("button")) e.preventDefault(); });
   $("#tb").addEventListener("click", function (e) {
     var b = e.target.closest("button"); if (!b) return;
     $("#e-content").focus();
     if (b.dataset.c) { document.execCommand(b.dataset.c, false, b.dataset.v ? "<" + b.dataset.v + ">" : null); return; }
+    if (b.dataset.x === "quote") { toggleQuote(); return; }
     if (b.dataset.x === "link") { var u = prompt("Адрес ссылки (https://…)"); if (u) document.execCommand("createLink", false, u); }
     if (b.dataset.x === "image") { pick("#file-img", function (files) { uploadImages(files, function (urls) {
       urls.forEach(function (u) { document.execCommand("insertHTML", false, '<figure><img src="' + pv(u) + '" data-site="' + u + '" alt=""></figure><p><br></p>'); }); }); }); }
