@@ -17,6 +17,11 @@ on:
   push:
     branches: [main, claude/eager-curie-nnh11r]
   workflow_dispatch:
+    inputs:
+      static_only:
+        description: Publish pages and assets using the existing API
+        type: boolean
+        default: false
 
 concurrency:
   group: yandex-cloud
@@ -47,14 +52,29 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.check.outputs.skip != '1'
 
+      - name: Determine whether to deploy the API
+        id: api
+        if: steps.check.outputs.skip != '1'
+        env:
+          BEFORE: ${{ github.event.before }}
+          STATIC_ONLY: ${{ inputs.static_only }}
+        run: |
+          if [ "$STATIC_ONLY" = "true" ]; then
+            echo "reuse=1" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "push" ] && [ -n "$BEFORE" ] &&
+               git fetch --no-tags --depth=1 origin "$BEFORE" &&
+               git diff --quiet "$BEFORE" HEAD -- functions/api; then
+            echo "reuse=1" >> "$GITHUB_OUTPUT"
+          fi
+
       # ---------- облачная функция ----------
       - name: Install yc CLI
-        if: steps.check.outputs.skip != '1' && steps.check.outputs.func == '1'
+        if: steps.check.outputs.skip != '1' && steps.check.outputs.func == '1' && steps.api.outputs.reuse != '1'
         run: |
           curl -sSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -i "$HOME/yc" -n
           echo "$HOME/yc/bin" >> "$GITHUB_PATH"
       - name: Deploy function
-        if: steps.check.outputs.skip != '1' && steps.check.outputs.func == '1'
+        if: steps.check.outputs.skip != '1' && steps.check.outputs.func == '1' && steps.api.outputs.reuse != '1'
         env:
           ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
           GH_CONTENT_TOKEN: ${{ secrets.GH_CONTENT_TOKEN }}
@@ -99,7 +119,7 @@ jobs:
           echo "Функция: https://functions.yandexcloud.net/$ID"
           rm -f "$RUNNER_TEMP/key.json"
       - name: Check function
-        if: steps.check.outputs.skip != '1' && steps.check.outputs.func == '1'
+        if: steps.check.outputs.skip != '1' && steps.check.outputs.func == '1' && steps.api.outputs.reuse != '1'
         run: |
           sleep 5
           A=$(curl -s -o /tmp/a.json -w "%{http_code}" -X POST "$HA_API_URL?a=login" -H 'Content-Type: application/json' -d '{"password":"__wrong__"}'); echo "login с неверным паролем: $A $(cat /tmp/a.json)"
@@ -113,6 +133,9 @@ jobs:
         env:
           HA_FORCE_HTTPS: "1"   # сертификат на helpautism.ru выпущен — http перенаправляется на https
         run: python3 tools/build_site.py && python3 tools/build_innermost.py
+      - name: Preserve the deployed API configuration
+        if: steps.check.outputs.skip != '1' && steps.api.outputs.reuse == '1'
+        run: $S3 cp "s3://$BUCKET/assets/config.js" site/assets/config.js --no-progress
       - name: Upload media and assets (only changed by size)
         if: steps.check.outputs.skip != '1'
         run: |
