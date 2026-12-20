@@ -27,7 +27,23 @@ jobs:
           curl -fsSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -i "$HOME/yc" -n
           echo "$HOME/yc/bin" >> "$GITHUB_PATH"
           umask 077
-          printf '%s' "$YC_SA_KEY" > "$RUNNER_TEMP/key.json"
+          python3 - "$RUNNER_TEMP/key.json" <<'PY'
+          import json, os, sys
+          s = os.environ["YC_SA_KEY"].strip().lstrip("﻿")
+          doc = None
+          for cand in (s, "{" + s + "}", "{" + s.rstrip(",") + "}", "{" + s.strip("{}").strip().rstrip(",") + "}"):
+              try:
+                  doc = json.loads(cand); break
+              except Exception:
+                  pass
+          if not isinstance(doc, dict):
+              sys.exit("::error::Секрет YC_SA_KEY — не JSON. Вставьте содержимое файла authorized_key.json целиком, от { до }.")
+          need = ["id", "service_account_id", "private_key"]
+          miss = [k for k in need if not doc.get(k)]
+          if miss:
+              sys.exit("::error::В ключе YC_SA_KEY не хватает полей: " + ", ".join(miss) + ". Скопируйте файл authorized_key.json целиком.")
+          json.dump(doc, open(sys.argv[1], "w"))
+          PY
           "$HOME/yc/bin/yc" config set service-account-key "$RUNNER_TEMP/key.json"
           "$HOME/yc/bin/yc" config set folder-id "$YC_FOLDER_ID"
       - name: Prepare dedicated buckets and www redirect
@@ -45,6 +61,7 @@ jobs:
             yc certificate-manager certificate request --name innermostmen --domains "$DOMAIN,www.$DOMAIN" --challenge dns >/dev/null
           yc certificate-manager certificate get --name innermostmen --full --format json > "$RUNNER_TEMP/certificate.json"
           jq -r '.status, (.challenges[]?.dns_challenge | select(.name) | [.name,.type,.value] | @tsv)' "$RUNNER_TEMP/certificate.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          jq -r '.challenges[]?.dns_challenge | select(.name and .type=="CNAME") | "::notice::DNS \(.name) CNAME \(.value)"' "$RUNNER_TEMP/certificate.json"
           if [ "$(jq -r .status "$RUNNER_TEMP/certificate.json")" = ISSUED ]; then
             for b in "$DOMAIN" "www.$DOMAIN"; do
               yc storage bucket set-https --name "$b" --certificate-id "$(jq -r .id "$RUNNER_TEMP/certificate.json")"
