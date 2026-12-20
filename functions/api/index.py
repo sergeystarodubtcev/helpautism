@@ -350,15 +350,15 @@ def save_settings(body):
     return {"ok": True, "sha": saved["content"]["sha"], "settings": out}
 
 
-def validate_menu(rows, nested=False):
-    if not isinstance(rows, list) or (not nested and not rows):
+def validate_menu(rows, depth=0):
+    if not isinstance(rows, list) or (depth == 0 and not rows):
         raise HttpErr(400, "Добавьте раздел в меню")
     result = []
     for row in rows:
         title, url = row["title"].strip(), row["url"].strip()
-        if not title or not link_ok(url) or url.startswith("//") or (nested and row.get("children")):
+        if not title or not link_ok(url) or url.startswith("//") or (depth >= 2 and row.get("children")):
             raise HttpErr(400, "Проверьте названия и адреса меню. Адрес начинается с / или https://")
-        result.append({"title": title, "url": url, "children": validate_menu(row.get("children", []), True)})
+        result.append({"title": title, "url": url, "children": validate_menu(row.get("children", []), depth + 1)})
     return result
 
 

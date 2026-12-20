@@ -13,6 +13,11 @@ def check(profile, filename):
     api.SITE = api.SITES[profile]
     root = Path(api.SITE["prefix"]) / "content"
     data = json.loads(Path(filename).read_text())
+    if profile == "main":
+        menu = json.loads((root / "settings.json").read_text()).get("menu")
+        if menu is None:
+            menu = json.loads((root / "site.json").read_text())["menu"]
+        assert api.validate_menu(data["menu"]) == menu
     for kind in ("posts", "pages", "projects"):
         rows = data.get(kind, [])
         files = sorted(str(p) for p in (root / kind).rglob("*.json"))

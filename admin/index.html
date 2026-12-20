@@ -541,34 +541,37 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
   var SET = null;
   function DEF() { return S().colors; }
   var settingsSha;
-  function menuRow(item, nested) {
+  function menuRow(item, depth = 0) {
     var row = document.createElement("div");
     row.className = "menu-row";
     row.innerHTML = '<input type="text" placeholder="Название" aria-label="Название"><input type="text" list="addresses" placeholder="/адрес/" aria-label="Адрес">' +
       '<button class="btn ghost small" title="Выше">↑</button><button class="btn danger small">Убрать</button>';
     row.children[0].value = item.title || "";
     row.children[1].value = item.url || "";
-    var block = nested ? row : document.createElement("fieldset");
+    var block = depth === 2 ? row : document.createElement("fieldset");
     row.children[2].onclick = function () {
       if (block.previousElementSibling) { block.previousElementSibling.before(block); changed(); }
     };
     row.children[3].onclick = function () { if (confirm("Убрать из меню? Сама страница сохранится.")) { block.remove(); changed(); } };
-    if (!nested) {
+    if (depth < 2) {
       var list = document.createElement("div"), add = document.createElement("button");
       list.className = "menu-sub";
-      (item.children || []).forEach(x => list.append(menuRow(x,true)));
+      (item.children || []).forEach(x => list.append(menuRow(x,depth+1)));
       add.textContent = "+ Подраздел"; add.className = "btn ghost small";
-      add.onclick = () => { list.append(menuRow({},true)); changed(); };
+      add.onclick = () => { list.append(menuRow({},depth+1)); changed(); };
       block.append(row,list,add);
     }
     return block;
   }
-  $("#add-section").onclick = () => { $("#menu-tree").append(menuRow({},false)); changed(); };
+  $("#add-section").onclick = () => { $("#menu-tree").append(menuRow({})); changed(); };
   function readMenu() {
-    function read(row) { return {title:row.children[0].value,url:row.children[1].value,children:[]}; }
-    return $$("#menu-tree fieldset").map(block => ({
-      ...read(block.firstChild), children: $$(".menu-sub .menu-row",block).map(read)
-    }));
+    function read(block) {
+      var row = block.matches("fieldset") ? block.firstElementChild : block;
+      var list = block.querySelector(":scope > .menu-sub");
+      return {title:row.children[0].value, url:row.children[1].value,
+        children:list ? Array.from(list.children,read) : []};
+    }
+    return Array.from($("#menu-tree").children,read);
   }
   function showSettings() {
     $("#b-set-save").disabled = true;
@@ -589,7 +592,7 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
     else {
       var home = SET.homepage || DATA.homepage;
       Object.keys(home).forEach(k => val("#home-"+k,home[k]));
-      $("#menu-tree").replaceChildren(...(SET.menu || DATA.menu).map(x=>menuRow(x,false)));
+      $("#menu-tree").replaceChildren(...(SET.menu || DATA.menu).map(x=>menuRow(x)));
       $("#addresses").replaceChildren(...DATA.pages.concat(Object.values(DATA.categories)).map(x=>new Option(x.title||x.name,x.path)));
     }
   }
