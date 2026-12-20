@@ -38,7 +38,7 @@ jobs:
       S3: aws --endpoint-url=https://storage.yandexcloud.net s3
       YC_SA_KEY: ${{ secrets.YC_SA_KEY }}
       YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
-      INNERMOST_STAGE: ${{ vars.INNERMOST_STAGE || 'legacy' }}
+      INNERMOST_STAGE: ${{ vars.INNERMOST_STAGE || 'preview' }}
       FUNC: helpautism-api
       MAIL: helpautismvrn@yandex.ru
     steps:
@@ -204,7 +204,11 @@ jobs:
             $S3 sync site-innermost/ "s3://$B/" --no-progress --exclude "*" --include "*.css" --include "*.js" --cache-control "public, max-age=3600"
             $S3 sync site-innermost/ "s3://$B/" --no-progress --exclude "*" --include "*.html" --include "*.json" --include "*.xml" --include "*.txt" \
               --cache-control "no-cache" --delete
-            curl -s -o /dev/null -w "Проверка: https://storage.yandexcloud.net/$B/index.html -> %{http_code}\n" "https://storage.yandexcloud.net/$B/index.html"
+            for page in index.html admin/index.html; do
+              curl -fsS --retry 3 "https://storage.yandexcloud.net/$B/$page" -o "$RUNNER_TEMP/preview.html"
+              cmp "site-innermost/$page" "$RUNNER_TEMP/preview.html"
+              echo "Verified $B/$page"
+            done
             echo "Сайт: http://$B.website.yandexcloud.net/ ; после DNS — https://$B/"
           done
       - name: Redirect old public URLs after HTTPS verification
