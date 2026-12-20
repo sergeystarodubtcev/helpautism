@@ -184,8 +184,6 @@ def get_doc(q):
 def save_doc(body):
     d = body.get("doc") or {}
     title = str(d.get("title", "")).strip()
-    if not title:
-        raise HttpErr(400, "Нужен заголовок")
     typ = d.get("type") if d.get("type") in ("page", "project") else "post"
     if typ == "project" and SITE is not SITES["innermost"]:
         raise HttpErr(400, "Проекты есть только у сайта «Сокровенный человек»")
@@ -209,6 +207,21 @@ def save_doc(body):
         slug = prev["slug"]
         if d.get("content") == prev["content"]:
             content = prev["content"]
+        else:
+            # Сохраняем только исходные встраивания из доверенной версии GitHub.
+            raw = d.get("content", "")
+            blocks = re.finditer(r"(?is)<(iframe|script|object|style)\b[^>]*>.*?</\1>", prev["content"])
+            restore = {}
+            for i, match in enumerate(blocks):
+                marker = f"<!--ha-original-{i}-->"
+                if marker not in raw and match[0] in raw:
+                    raw = raw.replace(match[0], marker, 1)
+                    restore[marker] = match[0]
+            content = clean_html(raw)
+            for marker, block in restore.items():
+                content = content.replace(marker, block, 1)
+    if not title and (not old or prev.get("title")):
+        raise HttpErr(400, "Нужен заголовок")
     doc = dict(prev)
     doc.update({
         "id": prev.get("id") or int(time.time()), "type": typ, "slug": slug, "title": title, "date": date,
@@ -399,10 +412,10 @@ def inner_settings(new, cur, out):
         out["projects"] = pr
     if "contacts" in new and isinstance(new["contacts"].get("docs"), list):
         docs = []
-        for x in new["contacts"]["docs"][:10]:
+        for x in new["contacts"]["docs"]:
             u = _txt(x.get("url"), 500)
             if _txt(x.get("title")) and u:
-                if not link_ok(u):
+                if not link_ok(u) or not u.startswith(("https://", "/uploads/")):
                     raise HttpErr(400, "Ссылка на документ должна начинаться с https://")
                 docs.append({"title": _txt(x.get("title"), 80), "url": u})
         out["contacts"]["docs"] = docs

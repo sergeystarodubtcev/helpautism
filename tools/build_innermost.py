@@ -20,6 +20,7 @@ MAIN_OUT = os.path.join(ROOT, "site")
 SITE_URL = "https://innermost.helpautism.ru"
 ADMIN_URL = "https://helpautism.ru/admin/?site=innermost"
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+from admin_index import write_versions
 from build_site import SOCIAL_ICONS  # noqa: E402  — те же значки, что на основном сайте
 
 MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"]
@@ -311,11 +312,11 @@ def main():
           + "".join(f"<url><loc>{SITE_URL}{u}</loc></url>\n" for u in urls) + "</urlset>\n")
     write(os.path.join(OUT, "robots.txt"), f"User-agent: *\nDisallow: /admin/\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n")
     rel = lambda p: os.path.relpath(p, ROOT).replace(os.sep, "/")
-    idx = {"posts": [{"file": rel(f), "title": d["title"], "date": d.get("date", ""), "path": d.get("path", ""), "categories": []}
+    idx = {"posts": [{"search": html.unescape(re.sub(r"<[^>]+>", " ", d.get("content", ""))), "file": rel(f), "title": d["title"], "date": d.get("date", ""), "path": d.get("path", ""), "categories": []}
                      for f in glob.glob(os.path.join(SRC, "content", "posts", "*", "*.json")) for d in [load(f)] if d],
-           "pages": [{"file": rel(f), "title": d["title"], "date": d.get("date", ""), "path": d.get("path", ""), "categories": []}
+           "pages": [{"search": html.unescape(re.sub(r"<[^>]+>", " ", d.get("content", ""))), "file": rel(f), "title": d["title"], "date": d.get("date", ""), "path": d.get("path", ""), "categories": []}
                      for f in glob.glob(os.path.join(SRC, "content", "pages", "*.json")) for d in [load(f)] if d],
-           "projects": [{"file": rel(f), "title": d["title"], "date": d.get("date", ""), "path": f"/proekty/{d.get('slug', '')}/", "order": d.get("order") or 999,
+           "projects": [{"search": html.unescape(re.sub(r"<[^>]+>", " ", d.get("content", ""))), "file": rel(f), "title": d["title"], "date": d.get("date", ""), "path": f"/proekty/{d.get('slug', '')}/", "order": d.get("order") or 999,
                          "subtitle": d.get("subtitle", ""), "categories": []}
                         for f in glob.glob(os.path.join(SRC, "content", "projects", "*.json")) for d in [load(f)] if d],
            "categories": {}}
@@ -325,6 +326,8 @@ def main():
     write(os.path.join(OUT, "data", "admin.json"), data)
     if os.path.isdir(MAIN_OUT):
         write(os.path.join(MAIN_OUT, "data", "sites", "innermost.json"), data)
+        write_versions(os.path.join(MAIN_OUT, "data/sites/innermost.versions.json"), ROOT,
+                       [row["file"] for key in ("posts", "pages", "projects") for row in idx[key]])
         shutil.copy2(os.path.join(SRC, "media", "uploads", "craftum", "logo.png"), os.path.join(MAIN_OUT, "data", "sites", "innermost-logo.png"))
     print(f"innermost: {len(POSTS)} новостей, {len(PAGES)} страниц -> {OUT}")
 

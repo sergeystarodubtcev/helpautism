@@ -72,6 +72,8 @@ img { max-width: 100%; height: auto; }
 .ha-site-brand span { overflow-wrap: anywhere; }
 .ha-navigation { flex: none; }
 .ha-inline-menu { display: none; }
+.ha-compact .ha-inline-menu { display:none; }
+.ha-compact .ha-navigation { display:block; }
 @media (min-width: 1100px) {
   .ha-navigation { display: none; }
   .ha-inline-menu { display: block; }

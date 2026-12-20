@@ -13,6 +13,7 @@
 относительными, поэтому сайт работает и на GitHub Pages, и на любом хостинге.
 """
 import hashlib
+from admin_index import write_versions
 from functools import cache
 from html.parser import HTMLParser
 
@@ -243,8 +244,7 @@ def modernize(text, rel):
         hero = ('<div class="ha-hero">'
                 '<span class="ha-hero__eyebrow">ВРООИ</span>'
                 '<h1 class="ha-hero__title"><span>Искра</span> <span>Надежды</span></h1>'
-                '<p class="ha-hero__lead">Помогаем детям и взрослым с аутизмом и их семьям: занятия, поддержка родителей, '
-                'правовая помощь, инклюзивные проекты.</p></div>')
+                f'<p class="ha-hero__lead">{esc(homepage()["lead"])}</p></div>')
         media = f'<figure class="ha-hero__media"><img src="{img}" alt="Детские руки складывают пазл" fetchpriority="high"></figure>'
         facts = ('<div class="ha-hero__facts"><div><b>2008</b><span>год основания</span></div>'
                  f'<div><b>{HOME_FACTS.get("posts", 600)}+</b><span>новостей и статей</span></div>'
@@ -326,6 +326,23 @@ def split_template(tpl):
     i = tpl.find('<div id="content"')
     j = tpl.find('<footer id="footer"')
     return tpl[:i], tpl[j:]
+
+
+def homepage():
+    return {
+        "lead": "Помогаем детям и взрослым с аутизмом и их семьям: занятия, поддержка родителей, правовая помощь, инклюзивные проекты.",
+        "phone": "8 920 211-12-02", "city": "8 473 247-88-23", "email": CONTACT_EMAIL,
+        **SETTINGS.get("homepage", {}),
+    }
+
+
+def footer_html():
+    home = homepage()
+    footer = FOOTER.replace("%%SOCIAL%%", social_icons_html("ha-fsoc")).replace(CONTACT_EMAIL, esc(home["email"]))
+    for key, number, label in (("phone", "+79202111202", "8 920 211-12-02"), ("city", "+74732478823", "8 473 247-88-23")):
+        digits = re.sub(r"[^0-9+]", "", home[key])
+        footer = footer.replace(number, re.sub(r"^8(?=\d{10}$)", "+7", digits)).replace(label, esc(home[key]))
+    return footer
 
 
 def menu_html(items, collapsible=True):
@@ -540,6 +557,8 @@ def render_body(doc, site, forms):
     gal_html = ('<div class="ha-gallery">' + "".join(f'<a href="{absu(mapu(u))}" class="ha-gallery__item"><img src="{absu(mapu(u))}" alt="" loading="lazy"></a>' for u in gal) + "</div>") if gal else ""
     if '<div class="ha-gallery-slot"></div>' in c:
         c = c.replace('<div class="ha-gallery-slot"></div>', gal_html, 1).replace('<div class="ha-gallery-slot"></div>', "")
+    else:
+        c += gal_html
     # ссылки от корня -> абсолютные (localize потом сделает относительными)
     c = re.sub(r'((?:src|href|poster)=["\'])(/[^"\']*)', lambda m: m.group(1) + absu(mapu(m.group(2))), c)
     c = re.sub(r'\s+srcset="[^"]*"', "", c)
@@ -603,7 +622,7 @@ def pipeline(text, rel):
     i = text.find('<footer id="footer"')
     j = text.find("</footer>", i)
     if i >= 0 and j > i:
-        text = text[:i] + FOOTER.replace("%%SOCIAL%%", social_icons_html("ha-fsoc")) + text[j + len("</footer>"):]
+        text = text[:i] + footer_html() + text[j + len("</footer>"):]
     text = text.replace("helpautismvrn@gmail.com", "helpautismvrn@yandex.ru")  # актуальная почта со страницы «Контакты»
     text = clean_html(text, rel)
     text = text.replace(
@@ -665,6 +684,7 @@ def main():
     sp = os.path.join(CONTENT, "settings.json")
     SETTINGS.clear()
     SETTINGS.update(json.load(open(sp, encoding="utf-8")) if os.path.exists(sp) else {})
+    site["menu"] = SETTINGS.get("menu", site["menu"])
     rn = os.path.join(MEDIA, "renames.json")
     if os.path.exists(rn):
         RENAMES.update(json.load(open(rn)))
@@ -727,7 +747,10 @@ def main():
 
     # 3. страницы
     for pg in pages:
-        art = (f'<article class="page type-page hentry ha-post"><header class="entry-header"><h1 class="entry-title">{esc(pg["title"])}</h1></header>'
+        thumb = pg.get("thumbnail")
+        cover = (f'<figure class="ha-post__cover"><img src="{absu(mapu(thumb))}" alt=""></figure>'
+                 if thumb and media_exists(thumb) and thumb not in pg["content"] and not pg.get("gallery") else "")
+        art = (f'<article class="page type-page hentry ha-post"><header class="entry-header"><h1 class="entry-title">{esc(pg["title"])}</h1></header>{cover}'
                f'<div class="entry-content">{render_body(pg, site, forms)}</div></article>')
         emit(pg["path"], f'{pg["title"]} | Искра Надежды', "page", main_wrap(art, "ha-narrow"), pg["excerpt"])
         n += 1
@@ -857,9 +880,10 @@ def main():
 
     # админка: страница + список записей для неё
     shutil.copytree(os.path.join(ROOT, "admin"), os.path.join(OUT, "admin"), dirs_exist_ok=True)
-    row = lambda p: {"file": p["_file"], "title": p["title"], "date": p.get("date", ""), "path": p["path"], "categories": p.get("categories", [])}
-    json.dump({"posts": [row(p) for p in posts], "pages": [row(p) for p in pages], "categories": site["categories"]},
+    row = lambda p: {"search": html.unescape(re.sub(r"<[^>]+>", " ", p["content"])), "file": p["_file"], "title": p["title"], "date": p.get("date", ""), "path": p["path"], "categories": p.get("categories", [])}
+    json.dump({"homepage": homepage(), "menu": site["menu"], "posts": [row(p) for p in posts], "pages": [row(p) for p in pages], "categories": site["categories"]},
               open(os.path.join(OUT, "data", "admin.json"), "w", encoding="utf-8"), ensure_ascii=False)
+    write_versions(os.path.join(OUT, "data/admin.versions.json"), ROOT, [p["_file"] for p in posts + pages])
     # адрес облачной функции (подставляется при выкладке в Яндекс Облако)
     api = os.environ.get("HA_API_URL", "").strip()
     if api:

@@ -52,6 +52,18 @@
     var menu = $(".ha-navigation");
     if (!menu) return;
     var toggle = $(".ha-navigation__toggle", menu);
+    // Длинные заголовки из настроек не должны вытеснять логотип за край.
+    var bar = menu.parentElement, desktop = $(".ha-inline-menu", bar);
+    function fitMenu() {
+      bar.classList.remove("ha-compact");
+      if (!desktop || !desktop.offsetWidth) return;
+      var brand = $(".ha-site-brand", bar);
+      bar.classList.toggle("ha-compact", bar.scrollWidth > bar.clientWidth ||
+        brand.offsetHeight > bar.clientHeight || desktop.offsetHeight > bar.clientHeight);
+    }
+    fitMenu();
+    if (document.fonts) document.fonts.ready.then(fitMenu);
+    window.addEventListener("resize", fitMenu);
 
     document.addEventListener("click", function (e) {
       if (menu.open && !menu.contains(e.target)) menu.open = false;
