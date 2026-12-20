@@ -103,9 +103,11 @@ def gh(method, path, data=None):
         with urllib.request.urlopen(req, timeout=25) as r:
             return json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
-        if e.code == 404:
+        if e.code == 404 and method == "GET":
             return None
-        raise HttpErr(502, f"GitHub: {e.code} {e.read()[:200].decode(errors='replace')}")
+        if e.code in (409, 422):
+            raise HttpErr(409, "Конфликт версий или адресов. Скопируйте правки и откройте запись заново.")
+        raise HttpErr(502, f"Не удалось обратиться к GitHub ({e.code}). Повторите позже.")
 
 
 def gh_file(path):
@@ -120,8 +122,14 @@ def gh_put(path, content_bytes, message, sha=None):
     return gh("PUT", "/contents/" + urllib.request.quote(path), data)
 
 
-def gh_delete(path, message):
+def check_version(body, current):
+    if "sha" in body and body["sha"] != (current or {}).get("sha"):
+        raise HttpErr(409, "Этот материал изменён другим редактором. Скопируйте правки и откройте свежую версию.")
+
+
+def gh_delete(path, message, body):
     f = gh_file(path)
+    check_version(body, f)
     if not f:
         return
     gh("DELETE", "/contents/" + urllib.request.quote(path), {"message": message, "sha": f["sha"], "branch": cfg()["GH_BRANCH"],
@@ -137,7 +145,7 @@ SITE = SITES["main"]
 
 
 def file_ok(f):
-    return bool(re.match(r"^" + re.escape(SITE["prefix"]) + r"content/(posts/\d{4}|pages|projects)/[a-z0-9_\-%.]+\.json$", f or "", re.I))
+    return bool(re.match(r"^" + re.escape(SITE["prefix"]) + r"content/(posts/\d{4}|pages|projects)/[a-z0-9_`🌟\-%.]+\.json$", f or "", re.I))
 
 
 # ---------- записи ----------
@@ -170,7 +178,7 @@ def get_doc(q):
     r = gh_file(f)
     if not r:
         raise HttpErr(404, "Запись не найдена")
-    return {"file": f, "doc": json.loads(base64.b64decode(r["content"]).decode())}
+    return {"file": f, "sha": r["sha"], "doc": json.loads(base64.b64decode(r["content"]).decode())}
 
 
 def save_doc(body):
@@ -192,8 +200,15 @@ def save_doc(body):
     prev = {}
     if old:
         r = gh_file(old)
-        if r:
-            prev = json.loads(base64.b64decode(r["content"]).decode())
+        check_version(body, r)
+        if not r:
+            raise HttpErr(404, "Материал удалён. Сохраните текст отдельно.")
+        prev = json.loads(base64.b64decode(r["content"]).decode())
+        if typ != prev["type"]:
+            raise HttpErr(400, "Нельзя менять тип материала")
+        slug = prev["slug"]
+        if d.get("content") == prev["content"]:
+            content = prev["content"]
     doc = dict(prev)
     doc.update({
         "id": prev.get("id") or int(time.time()), "type": typ, "slug": slug, "title": title, "date": date,
@@ -216,21 +231,25 @@ def save_doc(body):
     else:
         doc["path"] = prev.get("path") or f"/{slug}/"
         new = old or f"{SITE['prefix']}content/pages/{slug}.json"
+    # У импортированных записей имя файла, slug и адрес могут различаться.
+    if old:
+        new = old
+        doc["path"] = prev["path"]
+        if d.get("excerpt", prev.get("excerpt")) == prev.get("excerpt") and content == prev["content"]:
+            doc["excerpt"] = prev.get("excerpt", "")
     data = json.dumps(doc, ensure_ascii=False, indent=1).encode()
-    existing = gh_file(new)
+    existing = r if old else gh_file(new)
     if existing and new != old:
         raise HttpErr(409, "Запись с таким адресом уже есть — измените заголовок или адрес")
-    gh_put(new, data, f"Админка: {title[:60]}", existing["sha"] if existing else None)
-    if old and old != new:
-        gh_delete(old, f"Админка: перенос «{title[:50]}»")
-    return {"file": new, "path": doc["path"]}
+    saved = gh_put(new, data, f"Админка: {title[:60]}", existing["sha"] if existing else None)
+    return {"file": new, "path": doc["path"], "slug": slug, "sha": saved["content"]["sha"]}
 
 
 def delete_doc(body):
     f = body.get("file", "")
     if not file_ok(f):
         raise HttpErr(400, "Неверный файл")
-    gh_delete(f, "Админка: удалена запись " + f.rsplit("/", 1)[-1])
+    gh_delete(f, "Админка: удалена запись " + f.rsplit("/", 1)[-1], body)
     return {"ok": True}
 
 
@@ -244,7 +263,7 @@ def upload(body):
         raise HttpErr(413, "Файл больше 15 МБ")
     base = slugify(name.rsplit(".", 1)[0])
     ym = time.strftime("%Y/%m")
-    rel = f"{ym}/{base}-{int(time.time()) % 100000}.{ext}"
+    rel = f"{ym}/{base}-{time.time_ns()}.{ext}"
     gh_put(SITE["media"] + "/" + rel, raw, "Админка: файл " + rel.rsplit("/", 1)[-1])
     return {"url": SITE["url"] + "/" + rel}
 
@@ -259,12 +278,13 @@ def settings_file():
 
 def get_settings():
     r = gh_file(settings_file())
-    return {"settings": json.loads(base64.b64decode(r["content"]).decode()) if r else {}}
+    return {"sha": r["sha"] if r else None, "settings": json.loads(base64.b64decode(r["content"]).decode()) if r else {}}
 
 
 def save_settings(body):
     new = body.get("settings") or {}
     r = gh_file(settings_file())
+    check_version(body, r)
     cur = json.loads(base64.b64decode(r["content"]).decode()) if r else {}
     out = dict(cur)
     if "hero_image" in new:
@@ -304,8 +324,29 @@ def save_settings(body):
         out["donate"] = dd
     if SITE is SITES["innermost"]:
         inner_settings(new, cur, out)
-    gh_put(settings_file(), json.dumps(out, ensure_ascii=False, indent=1).encode(), "Админка: настройки сайта", r["sha"] if r else None)
-    return {"ok": True, "settings": out}
+    elif "homepage" in new:
+        home = new["homepage"]
+        if not re.fullmatch(r"[^@\s<>\"]+@[^@\s<>\"]+\.[^@\s<>\"]+", home["email"]):
+            raise HttpErr(400, "Проверьте почту в подвале")
+        for k in ("phone", "city"):
+            if not re.fullmatch(r"[+()0-9 -]{6,30}", home[k]):
+                raise HttpErr(400, "Проверьте телефоны в подвале")
+        out["homepage"] = {k: _txt(home[k]) for k in ("lead", "email", "phone", "city")}
+        out["menu"] = validate_menu(new.get("menu"))
+    saved = gh_put(settings_file(), json.dumps(out, ensure_ascii=False, indent=1).encode(), "Админка: настройки сайта", r["sha"] if r else None)
+    return {"ok": True, "sha": saved["content"]["sha"], "settings": out}
+
+
+def validate_menu(rows, nested=False):
+    if not isinstance(rows, list) or (not nested and not rows):
+        raise HttpErr(400, "Добавьте раздел в меню")
+    result = []
+    for row in rows:
+        title, url = row["title"].strip(), row["url"].strip()
+        if not title or not link_ok(url) or url.startswith("//") or (nested and row.get("children")):
+            raise HttpErr(400, "Проверьте названия и адреса меню. Адрес начинается с / или https://")
+        result.append({"title": title, "url": url, "children": validate_menu(row.get("children", []), True)})
+    return result
 
 
 def img_ok(u):
