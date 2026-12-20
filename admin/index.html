@@ -149,6 +149,25 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
   .ed-head .spacer { display:none; }
   .toast { width:95%; border-radius:12px; }
 }
+#history { width:min(720px,96vw); max-height:90dvh; padding:0 20px 20px; border:0; border-radius:18px; color:var(--ink); overflow-wrap:anywhere; }
+#history::backdrop { background:#10182888; }
+#history header { position:sticky;top:0;background:white;padding:14px 0;z-index:1;border-bottom:1px solid var(--line); }
+#history-close {float:right}
+#history-note {color:var(--err)}
+#history section {padding:14px 0;border-bottom:1px solid var(--line)}
+#history strong {display:block;margin:4px 0}
+#history small {color:#566171}
+#history-body button {white-space:normal;margin:6px 6px 0 0;min-height:38px}
+#history details {padding:10px 0}
+#history summary {font-weight:600;cursor:pointer}
+#history iframe {width:100%;height:38vh;border:1px solid var(--line);margin-top:12px}
+body.inner {--soft:#fff9df;--accent:#755700}
+.inner .login {background:#fff9df}
+.inner .login button,.inner #b-new,.inner #b-save,.inner #b-set-save {background:#ffe03a;color:#111318;border-color:#ffe03a}
+.inner .prof-btn {border-color:#e0ba00}
+#f-login img {object-fit:contain}
+#f-login h1 {line-height:1.25}
+@media(max-width:600px){#history{padding-inline:12px}#history-title{font-size:17px}}
 </style>
 </head>
 <body>
@@ -193,6 +212,7 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
       <a class="btn ghost small" href="#edit=content/pages/publichnye-otchety-organizacii.json">Годовые отчёты</a>
       <a class="btn ghost small" href="#edit=content/pages/kontakty.json">Контакты</a>
     </div>
+    <button class="btn ghost small" id="history-all">Журнал правок</button>
     <p class="count" id="count"></p>
     <div id="pending" class="pending hidden"></div>
     <div class="list" id="list"></div>
@@ -201,7 +221,7 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
 
   <!-- настройки сайта -->
   <main id="v-settings" class="wrap hidden">
-    <div class="ed-head"><a class="btn ghost small" href="#">← К списку</a><span class="spacer"></span><button class="btn" id="b-set-save">Сохранить настройки</button></div>
+    <div class="ed-head"><a class="btn ghost small" href="#">← К списку</a><span class="spacer"></span><button class="btn ghost small" id="history-settings">История настроек</button><button class="btn" id="b-set-save">Сохранить настройки</button></div>
     <section data-only="main">
       <div class="field"><label for="home-lead">Вводный текст главной страницы</label><textarea id="home-lead" maxlength="600"></textarea></div>
       <h3>Контакты в подвале</h3>
@@ -278,7 +298,8 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
       <a class="btn ghost small hidden" id="b-open" target="_blank">Открыть на сайте</a>
       <button class="btn danger small hidden" id="b-del">Удалить</button>
       <button class="btn ghost small hidden" id="compare">Открыть старый черновик</button>
-      <button class="btn ghost small" id="b-restore">Вернуть версию</button>
+      <button class="btn ghost small" id="history-doc">История версий</button>
+      <button class="btn ghost small" id="b-restore">Отменить последнее сохранение</button>
       <button class="btn ghost small" id="b-preview">Предпросмотр</button>
       <button class="btn" id="b-save">Сохранить</button>
     </div>
@@ -344,6 +365,13 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
 
 <input type="file" id="file-img" accept="image/*" multiple class="hidden">
 <input type="file" id="file-doc" accept=".pdf,.doc,.docx,.xlsx,.pptx" class="hidden">
+<dialog id="history" aria-labelledby="history-title">
+  <header><button class="btn ghost small" id="history-close">Закрыть</button>
+    <h2 id="history-title"></h2><span id="history-site"></span>
+    <div role="status" id="history-note"></div>
+  </header>
+  <div id="history-body"></div>
+</dialog>
 <div class="toast" id="toast"></div>
 <div class="busy hidden" id="busy">Сохраняем…</div>
 
@@ -359,9 +387,8 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
     innermost: { name: "Сокровенный человек", note: "innermost.helpautism.ru", logo: "../data/sites/innermost-logo.png", url: "https://innermost.helpautism.ru",
       img: "https://storage.yandexcloud.net/innermost.helpautism.ru/", data: "../data/sites/innermost.json", colors: { cta: "#ffe03a", accent: "#ffe03a", ink: "#111318" } }
   };
-  var SITE = (location.search.match(/[?&]site=(\w+)/) || [])[1] || localStorage.getItem("ha_site") || "main";
-  if (!SITES[SITE]) SITE = "main";
-  localStorage.setItem("ha_site", SITE);
+  var SITE = (location.search.match(/[?&]site=(\w+)/) || [])[1] || "main";
+  if (!Object.hasOwn(SITES,SITE)) SITE = "main";
   function S() { return SITES[SITE]; }
   var $ = function (s, r) { return (r || document).querySelector(s); };
   var $$ = function (s, r) { return Array.prototype.slice.call((r || document).querySelectorAll(s)); };
@@ -433,6 +460,13 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
   function applyProfile() {
     var s = S();
     document.title = "Админка — " + s.name;
+    document.body.classList.toggle("inner",SITE==="innermost");
+    $("#f-login img").src = s.logo;
+    $("#f-login h1").textContent = "Админка «"+s.name+"»";
+    $("#f-login p").textContent = SITE==="main" ? "Новости, страницы и отчёты" : "Проекты, новости и страницы";
+    $("#prof-btn").setAttribute("aria-label","Сменить сайт. Сейчас "+s.name);
+    let icon = $('link[rel="icon"]') || document.head.appendChild(document.createElement("link"));
+    icon.rel = "icon"; icon.href = s.logo;
     $("#brand").href = s.url + "/"; $("#brand img").src = s.logo; $("#brand span").textContent = s.name;
     $("#prof-btn img").src = s.logo; $("#prof-btn span").textContent = s.name;
     $("#prof-menu").innerHTML = Object.keys(SITES).map(function (k) {
@@ -445,7 +479,7 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
     var b = e.target.closest("[data-site]"); if (!b) return;
     $("#prof-menu").classList.add("hidden");
     if (b.dataset.site === SITE || !leave()) return;
-    SITE = b.dataset.site; localStorage.setItem("ha_site", SITE);
+    SITE = b.dataset.site;
     history.replaceState(null, "", location.pathname + "?site=" + SITE);
     state = { tab: "post", q: "", cat: "", year: "", page: 1, file: "", doc: null, cover: "", gallery: [] };
     $$(".tabs button").forEach(function (x) { x.classList.toggle("on", x.dataset.t === "post"); }); $("#q").value = "";
@@ -781,6 +815,7 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
     $("#box-cats").classList.toggle("hidden", doc.type !== "post" || !Object.keys(DATA.categories || {}).length);
     state.cover = doc.thumbnail || ""; state.gallery = (doc.gallery || []).slice();
     renderCover(); renderGallery();
+    $("#history-doc").classList.toggle("hidden",!file);
     $("#b-del").classList.toggle("hidden", !file);
     $("#b-open").classList.toggle("hidden", !doc.path); if (doc.path) $("#b-open").href = S().url + doc.path;
     showEditor();
@@ -1060,6 +1095,7 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
       persistPending();
       toast("Сохранено. На сайте появится через 2–3 минуты.");
       state.file = j.file; state.doc = Object.assign({}, doc, { path: j.path, gallery:doc.gallery.slice() });
+      $("#history-doc").classList.remove("hidden");
       $("#b-del").classList.remove("hidden"); $("#b-open").classList.remove("hidden"); $("#b-open").href = S().url + j.path;
       $("#e-path").textContent = "Адрес: " + j.path;
       state.original = JSON.parse(JSON.stringify(state.doc));
@@ -1070,7 +1106,7 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
     }).catch(function (e) { toast(e.message, true); }).then(function () { busy(false); });
   };
   $("#b-del").onclick = function () {
-    if (!state.file || !confirm("Удалить «" + $("#e-title").value + "»? Это нельзя отменить из админки.")) return;
+    if (!state.file || !confirm("Удалить «" + $("#e-title").value + "»? Вернуть материал можно через журнал правок.")) return;
     busy(true, "Удаляем…");
     api("delete", { file: state.file, sha:state.sha }).then(function () {
       dirty=false; sessionStorage.removeItem(storageKey("draft"));
@@ -1110,6 +1146,141 @@ input:focus, textarea:focus, .editor:focus { outline: 0; border-color: var(--ink
   Object.keys(pending).forEach(function (f) { if (Date.now() - pending[f].t > 15 * 60 * 1000) delete pending[f]; });
   persistPending();
 
+  // История на сервере доступна после повторного входа и с другого устройства.
+  const logBox = $("#history"), logBody = $("#history-body");
+  const settingsPath = () => (SITE === "main" ? "" : "sites/innermost/") + "content/settings.json";
+  let logScope, logPage, logLoading = false;
+  function element(tag, label, parent = logBody) {
+    const el = document.createElement(tag);
+    el.textContent = label;
+    parent.append(el);
+    return el;
+  }
+  function action(label, fn, parent = logBody, primary = false) {
+    const el = element("button", label, parent);
+    el.className = "btn small" + (primary ? "" : " ghost");
+    el.onclick = fn;
+    return el;
+  }
+  async function displayLog(render) {
+    if (logLoading) return;
+    logLoading = true;
+    logBody.replaceChildren();
+    logBox.scrollTop = 0;
+    $("#history-note").textContent = "Загружаем…";
+    $("#history-close").disabled = true;
+    try {
+      await render();
+      $("#history-note").textContent = "";
+    } catch (e) {
+      $("#history-note").textContent = e.message;
+      action("К журналу", () => historyList(1));
+    } finally {
+      $("#history-close").disabled = logLoading = false;
+      if (!token) logBox.close();
+    }
+  }
+  logBox.oncancel = e => { if (logLoading) e.preventDefault(); };
+  $("#history-close").onclick = () => logBox.close();
+  function openHistory(file) {
+    logScope = file;
+    $("#history-title").textContent = file ? (file === settingsPath() ? "Версии настроек" : "Версии материала") : "Журнал правок";
+    $("#history-site").textContent = S().name;
+    logBox.showModal();
+    historyList(1);
+  }
+  $("#history-all").onclick = () => openHistory("");
+  $("#history-settings").onclick = () => openHistory(settingsPath());
+  $("#history-doc").onclick = () => openHistory(state.file);
+  function historyList(page) {
+    logPage = page;
+    displayLog(async () => {
+      const data = await api("history", null, "&page=" + page + "&file=" + encodeURIComponent(logScope));
+      if (!data.rows.length) element("p", page === 1 ? "Сохранённых версий пока нет." : "Это начало истории.");
+      if (!logScope) element("p","Выберите момент для сравнения с текущим сайтом. Чтобы вернуть удалённый материал, откройте состояние до удаления.");
+      for (const row of data.rows) {
+        const item = element("section",""), date = new Date(row.date).toLocaleString("ru-RU");
+        element("small", date + " · " + row.author, item);
+        element("strong", row.message, item);
+        const show = (version, title) => () => compareVersion({ref: version.ref, ticket:version.ticket, scope:logScope}, logScope, title);
+        action(logScope ? "Посмотреть" : "После правки", show(row,date), item);
+        if (row.before) action("До правки", show(row.before, "До " + date), item);
+      }
+      if (page > 1) action("← Новее", () => historyList(page-1));
+      if (data.more) action("Раньше →", () => historyList(page+1));
+    });
+  }
+  function describeRevision(doc, settings) {
+    if (settings) {
+      const names = {homepage:"Главная",hero:"Первый экран",hero_image:"Фотография",colors:"Цвета",menu:"Меню",programs:"Программы",social:"Соцсети",donate:"Помощь",contacts:"Контакты",help:"Поддержка",about:"О нас",footer:"Подвал"};
+      for (const [key, value] of Object.entries(doc)) {
+        const values = v => v && typeof v==="object" ? Object.values(v).flatMap(values) : [v];
+        element("strong",names[key] || key);
+        element("p",values(value).filter(Boolean).join(" · "));
+      }
+      return;
+    }
+    element("h3",doc.title || "Без названия");
+    element("small",[doc.date,doc.subtitle,...(doc.categories||[]).map(c=>DATA.categories[c]?.name||c)].filter(Boolean).join(" · "));
+    const frame = element("iframe","");
+    frame.title = "Сохранённая версия";
+    frame.setAttribute("sandbox","");
+    const photo = u => '<img src="'+esc(pv(u))+'" alt="">';
+    frame.srcdoc = '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; img-src https: http: data:; style-src \'unsafe-inline\'"><style>body{font:16px/1.55 system-ui;overflow-wrap:anywhere}img{max-width:100%;height:auto}a{pointer-events:none}</style>' +
+      (doc.thumbnail ? photo(doc.thumbnail) : "") + toEditorHtml(doc.content) + (doc.gallery||[]).map(photo).join("");
+  }
+  function compareVersion(version, file, title) {
+    displayLog(async () => {
+      const request = {...version,file};
+      const result = await api("revision", request);
+      action("← Журнал", () => historyList(logPage));
+      if (file && !logScope) action("Все отличия", () => compareVersion(version,"",title));
+      element("p",title);
+      if (file) {
+        describeRevision(result.doc,file===settingsPath());
+        if (result.same) return void element("p","Эта версия уже используется.");
+        if (!result.sha) element("p","Материал был удалён. Восстановление вернёт его на сайт.");
+        request.sha = result.sha;
+      } else {
+        if (!result.changes.length) return void element("p","Совпадает с текущим содержимым сайта.");
+        request.head = result.head;
+        const kinds = {add:"Вернутся",edit:"Изменятся",remove:"Исчезнут с сайта"};
+        element("p","Сравнение с текущей версией. Можно восстановить отдельный материал или все изменения ниже.");
+        const index = new Map([...(DATA.posts||[]),...(DATA.pages||[]),...(DATA.projects||[])].map(x=>[x.file,x.title]));
+        for (const [kind,label] of Object.entries(kinds)) {
+          const rows = result.changes.filter(c=>c.kind===kind);
+          if (!rows.length) continue;
+          const group = element("details","");
+          group.open = rows.length<=12 || kind==="remove";
+          element("summary",label+" · "+rows.length,group);
+          for (const row of rows) {
+            const name = row.file===settingsPath() ? "Настройки сайта" : index.get(row.file) || row.file.split("/").pop().replace(/\.json$/,"");
+            if (kind==="remove") element("p",name,group);
+            else action(name,()=>compareVersion(version,row.file,title),group);
+          }
+        }
+      }
+      const warning = file ? "Выбранная версия заменит текущую." : "Изменятся все перечисленные материалы и настройки этого сайта. Второй сайт и медиатека останутся без изменений.";
+      element("p",warning+" В журнале сохранится новая правка. Её тоже можно отменить.");
+      action(file ? "Восстановить эту версию" : "Восстановить всё перечисленное", () => {
+        if (dirty) return void ($("#history-note").textContent="Сначала сохраните правки или выйдите из редактора.");
+        if (!confirm(S().name + " · " + title + "\n" + warning + "\nОпубликовать изменения?")) return;
+        if (!file && prompt("Для отката всего списка введите название сайта «"+S().name+"»") !== S().name) return;
+        displayLog(async () => {
+          await api("restore",{...request,confirm:file?"file":"site"});
+          for (const f of Object.keys(pending)) {
+            if (file ? f===file : f.startsWith(SITE==="main"?"content/":"sites/innermost/")) delete pending[f];
+          }
+          persistPending();
+          logBox.close();
+          toast("Версия сохранена. После публикации обновите список.");
+          if (location.hash) route(); else renderList();
+        });
+      },logBody,true);
+    });
+  }
+
+  applyProfile();
   if (token) start(); else showLogin();
 })();
 </script>

@@ -614,7 +614,7 @@ FOOTER = (
     '<div class="ha-footer__social">%%SOCIAL%%</div></div>'
     '</div><div class="container ha-footer__bottom"><span>© 2008–' + __import__("datetime").date.today().strftime("%Y") + ' ВРООИ «Искра Надежды»</span>'
     '<span><a href="https://helpautism.ru/kontakty/">Реквизиты</a> · <a href="https://helpautism.ru/personal-data-usage-terms/">Персональные данные</a> · '
-    '<a href="https://helpautism.ru/osnovnye-svedeniya/">Сведения об организации</a></span></div></footer>')
+    '<a href="https://helpautism.ru/osnovnye-svedeniya/">Сведения об организации</a> · <a href="https://helpautism.ru/admin/" rel="nofollow">Вход для сотрудников</a></span></div></footer>')
 
 
 def pipeline(text, rel):
@@ -880,6 +880,9 @@ def main():
 
     # админка: страница + список записей для неё
     shutil.copytree(os.path.join(ROOT, "admin"), os.path.join(OUT, "admin"), dirs_exist_ok=True)
+    if os.environ.get("INNERMOST_STAGE") == "live":
+        admin = os.path.join(OUT, "admin", "index.html")
+        write(admin, read(admin).replace("innermost.helpautism.ru", "innermostmen.ru"))
     row = lambda p: {"search": html.unescape(re.sub(r"<[^>]+>", " ", p["content"])), "file": p["_file"], "title": p["title"], "date": p.get("date", ""), "path": p["path"], "categories": p.get("categories", [])}
     json.dump({"homepage": homepage(), "menu": site["menu"], "posts": [row(p) for p in posts], "pages": [row(p) for p in pages], "categories": site["categories"]},
               open(os.path.join(OUT, "data", "admin.json"), "w", encoding="utf-8"), ensure_ascii=False)

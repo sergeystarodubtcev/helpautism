@@ -1,0 +1,52 @@
+name: Prepare innermostmen.ru (manual)
+on:
+  workflow_dispatch:
+    inputs:
+      domain:
+        description: Confirm the registered domain innermostmen.ru
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  prepare:
+    if: inputs.domain == 'innermostmen.ru'
+    runs-on: ubuntu-latest
+    env:
+      DOMAIN: innermostmen.ru
+      AWS_ACCESS_KEY_ID: ${{ secrets.YC_S3_KEY_ID }}
+      AWS_SECRET_ACCESS_KEY: ${{ secrets.YC_S3_SECRET }}
+      AWS_DEFAULT_REGION: ru-central1
+      S3API: aws --endpoint-url=https://storage.yandexcloud.net s3api
+    steps:
+      - name: Configure Yandex Cloud
+        env:
+          YC_SA_KEY: ${{ secrets.YC_SA_KEY }}
+          YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+        run: |
+          curl -fsSL https://storage.yandexcloud.net/yandexcloud-yc/install.sh | bash -s -- -i "$HOME/yc" -n
+          echo "$HOME/yc/bin" >> "$GITHUB_PATH"
+          umask 077
+          printf '%s' "$YC_SA_KEY" > "$RUNNER_TEMP/key.json"
+          "$HOME/yc/bin/yc" config set service-account-key "$RUNNER_TEMP/key.json"
+          "$HOME/yc/bin/yc" config set folder-id "$YC_FOLDER_ID"
+      - name: Prepare dedicated buckets and www redirect
+        run: |
+          for b in "$DOMAIN" "www.$DOMAIN"; do
+            if ! yc storage bucket get --name "$b" >/dev/null 2>&1; then
+              yc storage bucket create --name "$b" --public-read >/dev/null
+            fi
+          done
+          $S3API put-bucket-website --bucket "$DOMAIN" --website-configuration '{"IndexDocument":{"Suffix":"index.html"},"ErrorDocument":{"Key":"404.html"}}'
+          $S3API put-bucket-website --bucket "www.$DOMAIN" --website-configuration '{"RedirectAllRequestsTo":{"HostName":"innermostmen.ru","Protocol":"https"}}'
+      - name: Request DNS validation or attach issued certificate
+        run: |
+          yc certificate-manager certificate get --name innermostmen >/dev/null 2>&1 || \
+            yc certificate-manager certificate request --name innermostmen --domains "$DOMAIN,www.$DOMAIN" --challenge dns >/dev/null
+          yc certificate-manager certificate get --name innermostmen --full --format json > "$RUNNER_TEMP/certificate.json"
+          jq -r '.status, (.challenges[]?.dns_challenge | select(.name) | [.name,.type,.value] | @tsv)' "$RUNNER_TEMP/certificate.json" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$(jq -r .status "$RUNNER_TEMP/certificate.json")" = ISSUED ]; then
+            for b in "$DOMAIN" "www.$DOMAIN"; do
+              yc storage bucket set-https --name "$b" --certificate-id "$(jq -r .id "$RUNNER_TEMP/certificate.json")"
+            done
+          fi

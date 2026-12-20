@@ -38,9 +38,15 @@ jobs:
       S3: aws --endpoint-url=https://storage.yandexcloud.net s3
       YC_SA_KEY: ${{ secrets.YC_SA_KEY }}
       YC_FOLDER_ID: ${{ vars.YC_FOLDER_ID }}
+      INNERMOST_STAGE: ${{ vars.INNERMOST_STAGE || 'legacy' }}
       FUNC: helpautism-api
       MAIL: helpautismvrn@yandex.ru
     steps:
+      - name: Check domain before switching
+        if: env.INNERMOST_STAGE == 'live'
+        run: |
+          curl -fsS https://innermostmen.ru/ | grep -F 'Сокровенный человек' >/dev/null
+          curl -fsS https://innermostmen.ru/admin/ | grep -F 'site=innermost' >/dev/null
       - name: Check secrets
         id: check
         run: |
@@ -127,6 +133,12 @@ jobs:
           [ "$A" = 403 ] && [ "$B" = 401 ] || { echo "::error::Функция отвечает не так, как ожидалось"; exit 1; }
           echo "Функция работает"
 
+      - name: Check authenticated history and previews (read only)
+        if: steps.check.outputs.skip != '1' && steps.check.outputs.func == '1' && steps.api.outputs.reuse != '1'
+        env:
+          ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+        run: python3 tools/check_journal_live.py
+
       # ---------- сайт ----------
       - name: Build site
         if: steps.check.outputs.skip != '1'
@@ -163,7 +175,7 @@ jobs:
         if: steps.check.outputs.skip != '1'
         run: python3 tools/build_innermost.py
       - name: Innermost — bucket
-        if: steps.check.outputs.skip != '1'
+        if: steps.check.outputs.skip != '1' && env.INNERMOST_STAGE != 'live'
         run: |
           B=innermost.helpautism.ru
           if ! aws --endpoint-url=https://storage.yandexcloud.net s3api head-bucket --bucket "$B" 2>/dev/null; then
@@ -180,11 +192,25 @@ jobs:
       - name: Innermost — upload
         if: steps.check.outputs.skip != '1'
         run: |
-          B=innermost.helpautism.ru
-          $S3 sync site-innermost/ "s3://$B/" --size-only --no-progress --exclude "*.html" --exclude "*.json" --exclude "*.xml" --exclude "*.txt" --exclude "*.css" --exclude "*.js" \
-            --cache-control "public, max-age=2592000"
-          $S3 sync site-innermost/ "s3://$B/" --no-progress --exclude "*" --include "*.css" --include "*.js" --cache-control "public, max-age=3600"
-          $S3 sync site-innermost/ "s3://$B/" --no-progress --exclude "*" --include "*.html" --include "*.json" --include "*.xml" --include "*.txt" \
-            --cache-control "no-cache" --delete
-          curl -s -o /dev/null -w "Проверка: https://storage.yandexcloud.net/$B/index.html -> %{http_code}\n" "https://storage.yandexcloud.net/$B/index.html"
-          echo "Сайт: http://$B.website.yandexcloud.net/ ; после DNS — https://$B/"
+          case "$INNERMOST_STAGE" in
+            legacy) targets=innermost.helpautism.ru ;;
+            preview) targets="innermost.helpautism.ru innermostmen.ru" ;;
+            live) targets=innermostmen.ru ;;
+            *) exit 1 ;;
+          esac
+          for B in $targets; do
+            $S3 sync site-innermost/ "s3://$B/" --size-only --no-progress --exclude "*.html" --exclude "*.json" --exclude "*.xml" --exclude "*.txt" --exclude "*.css" --exclude "*.js" \
+              --cache-control "public, max-age=2592000"
+            $S3 sync site-innermost/ "s3://$B/" --no-progress --exclude "*" --include "*.css" --include "*.js" --cache-control "public, max-age=3600"
+            $S3 sync site-innermost/ "s3://$B/" --no-progress --exclude "*" --include "*.html" --include "*.json" --include "*.xml" --include "*.txt" \
+              --cache-control "no-cache" --delete
+            curl -s -o /dev/null -w "Проверка: https://storage.yandexcloud.net/$B/index.html -> %{http_code}\n" "https://storage.yandexcloud.net/$B/index.html"
+            echo "Сайт: http://$B.website.yandexcloud.net/ ; после DNS — https://$B/"
+          done
+      - name: Redirect old public URLs after HTTPS verification
+        if: steps.check.outputs.skip != '1' && env.INNERMOST_STAGE == 'live'
+        run: |
+          curl -fsS --retry 3 https://innermostmen.ru/ | grep -F 'https://innermostmen.ru/' >/dev/null
+          aws --endpoint-url=https://storage.yandexcloud.net s3api put-bucket-website \
+            --bucket innermost.helpautism.ru \
+            --website-configuration '{"RedirectAllRequestsTo":{"HostName":"innermostmen.ru","Protocol":"https"}}'

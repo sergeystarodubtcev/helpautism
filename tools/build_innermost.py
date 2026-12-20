@@ -17,7 +17,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SRC = os.path.join(ROOT, "sites", "innermost")
 OUT = os.path.join(ROOT, "site-innermost")
 MAIN_OUT = os.path.join(ROOT, "site")
-SITE_URL = "https://innermost.helpautism.ru"
+SITE_URL = "https://innermostmen.ru" if os.environ.get("INNERMOST_STAGE") == "live" else "https://innermost.helpautism.ru"
 ADMIN_URL = "https://helpautism.ru/admin/?site=innermost"
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 from admin_index import write_versions
@@ -143,7 +143,7 @@ def layout(title, body, desc="", cls="", og_img=""):
     <div><h4>Контакты</h4><p>{E(c.get('person'))}<br><a href="{E(tel(c.get('phone')))}">{E(c.get('phone'))}</a>{('<br><a href="mailto:' + E(c.get('email')) + '">' + E(c.get('email')) + '</a>') if c.get('email') else ''}</p></div>
     <div><h4>Документы</h4><ul>{docs}<li><a href="/politika-konfidencialnosti/">Политика конфиденциальности</a></li></ul></div>
   </div>
-  <div class="foot-bottom"><span>© {E(c.get('org'))}{(' · ИНН ' + E(c.get('inn'))) if c.get('inn') else ''}</span><a href="#top" class="up">Наверх ↑</a></div>
+  <div class="foot-bottom"><span>© {E(c.get('org'))}{(' · ИНН ' + E(c.get('inn'))) if c.get('inn') else ''}</span><a href="/admin/" rel="nofollow">Вход для сотрудников</a><a href="#top" class="up">Наверх ↑</a></div>
 </div></footer>
 <div class="lb" hidden><img alt=""><button class="lb-x" aria-label="Закрыть">×</button></div>
 <script src="/assets/site.js" defer></script>
@@ -306,8 +306,16 @@ def main():
           '<p>Возможно, её перенесли. Начните с <a href="/">главной</a> или посмотрите <a href="/novosti/">новости</a>.</p></div></section>', cls="inner"))
     # вход в админку — общая админка на helpautism.ru, профиль «Сокровенный человек»
     write(os.path.join(OUT, "admin", "index.html"), f'<!doctype html><meta charset="utf-8"><meta name="robots" content="noindex">'
-          f'<meta http-equiv="refresh" content="0;url={ADMIN_URL}"><a href="{ADMIN_URL}">Админка</a>')
+          f'<title>Админка «Сокровенный человек»</title><script>location.replace("{ADMIN_URL}"+location.hash)</script>'
+          f'<noscript><meta http-equiv="refresh" content="0;url={ADMIN_URL}"></noscript>'
+          f'<a href="{ADMIN_URL}">Вход для сотрудников «Сокровенного человека»</a>')
     urls = ["/", "/novosti/"] + [p["path"] for p in POSTS + PAGES + PROJECTS]
+    for url in urls:
+        page = os.path.join(OUT, url.strip("/"), "index.html")
+        with open(page, encoding="utf-8") as src:
+            text = src.read()
+        canonical = E(SITE_URL + url)
+        write(page, text.replace("</head>", f'<link rel="canonical" href="{canonical}"><meta property="og:url" content="{canonical}"></head>', 1))
     write(os.path.join(OUT, "sitemap.xml"), '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
           + "".join(f"<url><loc>{SITE_URL}{u}</loc></url>\n" for u in urls) + "</urlset>\n")
     write(os.path.join(OUT, "robots.txt"), f"User-agent: *\nDisallow: /admin/\nAllow: /\nSitemap: {SITE_URL}/sitemap.xml\n")

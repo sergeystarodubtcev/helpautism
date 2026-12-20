@@ -18,6 +18,7 @@ API сайта «Искра Надежды» (Yandex Cloud Functions, Python 3.1
 Переменная окружения HA_SECRETS — base64(JSON) с ключами:
   ADMIN_PASSWORD, GH_TOKEN, GH_REPO ("owner/repo"), GH_BRANCH, SMTP_USER, SMTP_PASSWORD, FORMS_TO
 """
+import urllib.parse
 import base64, hashlib, hmac, html, json, os, re, smtplib, ssl, time, urllib.error, urllib.request
 from email.message import EmailMessage
 from email.utils import formataddr
@@ -446,6 +447,115 @@ def send_form(body):
     return {"ok": True}
 
 
+# Журнал строится по ветке публикации. Подписанный указатель выдаётся только
+# для коммитов из её истории и только для выбранного профиля и файла.
+def history_path(path):
+    if path and not (file_ok(path) or path == settings_file()):
+        raise HttpErr(400, "Материал не принадлежит этому сайту")
+    return path or SITE["prefix"] + "content"
+
+
+def history_ticket(ref, path):
+    scope = json.dumps([cfg()["GH_BRANCH"], history_path(path), ref]).encode()
+    return hmac.new(_key(), b"history:" + scope, hashlib.sha256).hexdigest()
+
+
+def journal(q):
+    path = q.get("file", "")
+    page = q.get("page", "1")
+    if not re.fullmatch(r"[1-9]\d{0,7}", page):
+        raise HttpErr(400, "Неверная страница")
+    params = urllib.parse.urlencode(dict(path=history_path(path), sha=cfg()["GH_BRANCH"], page=page, per_page=20))
+    commits = gh("GET", "/commits?" + params)
+    if commits is None:
+        raise HttpErr(502, "Не удалось получить журнал")
+    rows = []
+    for item in commits:
+        commit = item["commit"]
+        ref = item["sha"]
+        row = {"ref": ref, "ticket": history_ticket(ref, path),
+               "date": commit["committer"]["date"], "author": commit["committer"]["name"],
+               "message": commit["message"].split("\n")[0][:220]}
+        if item["parents"] and not path:
+            parent = item["parents"][0]["sha"]
+            row["before"] = {"ref": parent, "ticket": history_ticket(parent, path)}
+        rows.append(row)
+    return {"rows": rows, "more": len(rows) == 20}
+
+
+def snapshot(ref):
+    root = history_path("")
+    result = gh("GET", f"/git/trees/{ref}:{root}?recursive=1")
+    if result is None or result.get("truncated"):
+        raise HttpErr(409, "Для этого момента нет полного архива сайта. Выберите другую дату.")
+    files = {}
+    for item in result["tree"]:
+        path = root + "/" + item["path"]
+        if item["type"] == "blob" and (file_ok(path) or path == settings_file()):
+            if item["mode"] != "100644":
+                raise HttpErr(409, "Формат архива несовместим")
+            files[path] = item["sha"]
+    if not files:
+        raise HttpErr(409, "В этом архиве нет материалов сайта")
+    return files
+
+
+def restore_site(ref, body, write):
+    branch = urllib.parse.quote(cfg()["GH_BRANCH"], safe="/")
+    head = gh("GET", "/git/ref/heads/" + branch)["object"]["sha"]
+    if write and body.get("head") != head:
+        raise HttpErr(409, "После предпросмотра появились новые правки. Повторите сравнение.")
+    old, current = snapshot(ref), snapshot(head)
+    changes = [{"file": f, "kind": "add" if f not in current else "remove" if f not in old else "edit"}
+               for f in sorted(old.keys() | current.keys()) if current.get(f) != old.get(f)]
+    if not write:
+        return {"changes": changes, "head": head}
+    if not changes or body.get("confirm") != "site":
+        raise HttpErr(400, "Подтвердите восстановление после просмотра изменений")
+    # Пишем только редактируемые JSON одним коммитом. Ветка обновляется
+    # только fast-forward, в том числе при конкурентной записи после проверки.
+    tree = [{"path": c["file"], "mode": "100644", "type": "blob", "sha": old.get(c["file"])} for c in changes]
+    base = gh("GET", "/git/commits/" + head)["tree"]["sha"]
+    new_tree = gh("POST", "/git/trees", {"base_tree": base, "tree": tree})
+    commit = gh("POST", "/git/commits", {
+        "message": "Админка: восстановление контента " + history_path("") + " от " + ref[:10],
+        "parents": [head], "tree": new_tree["sha"],
+        "committer": {"name": "Админка сайта", "email": "admin@helpautism.ru"}})
+    gh("PATCH", "/git/refs/heads/" + branch, {"sha": commit["sha"], "force": False})
+    return {"ok": True, "commit": commit["sha"]}
+
+
+def revision(body, write=False):
+    ref, scope = body.get("ref", ""), body.get("scope", "")
+    if not re.fullmatch("[0-9a-f]{40}", ref) or not hmac.compare_digest(history_ticket(ref, scope), body.get("ticket", "")):
+        raise HttpErr(403, "Заново откройте журнал этого сайта")
+    path = body.get("file", "")
+    if scope and path != scope:
+        raise HttpErr(400, "Выбран другой материал")
+    if not path:
+        return restore_site(ref, body, write)
+    history_path(path)
+    old = gh("GET", "/contents/" + urllib.parse.quote(path) + "?ref=" + ref)
+    if not old:
+        raise HttpErr(404, "В этот момент материал отсутствовал. Выберите более раннюю версию.")
+    raw = base64.b64decode(old["content"])
+    doc = json.loads(raw)
+    if path != settings_file() and not all(k in doc for k in ("title", "content", "slug", "type")):
+        raise HttpErr(409, "Этот формат документа устарел")
+    current = gh_file(path)
+    if not write:
+        return {"doc": doc, "sha": current["sha"] if current else None,
+                "same": bool(current and current["sha"] == old["sha"])}
+    if "sha" not in body or body.get("confirm") != "file":
+        raise HttpErr(400, "Сначала просмотрите версию")
+    check_version(body, current)
+    if current and old["sha"] == current["sha"]:
+        raise HttpErr(409, "Эта версия уже используется")
+    title = doc.get("title") or ("Настройки" if path == settings_file() else doc["slug"])
+    saved = gh_put(path, raw, "Админка: восстановление «" + title[:65] + "» от " + ref[:10], body["sha"])
+    return {"ok": True, "sha": saved["content"]["sha"]}
+
+
 def handler(event, context):
     method = event.get("httpMethod", "GET")
     if method == "OPTIONS":
@@ -469,6 +579,10 @@ def handler(event, context):
         if a == "form":
             return resp(200, send_form(body))
         check_token(event)
+        if a == "history":
+            return resp(200, journal(q))
+        if a in ("revision", "restore") and method == "POST":
+            return resp(200, revision(body, a == "restore"))
         if a == "get":
             return resp(200, get_doc(q))
         if a == "save":

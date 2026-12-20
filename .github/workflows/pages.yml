@@ -19,7 +19,9 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - name: Build site from archive
-        run: python3 tools/build_site.py
+        env:
+          INNERMOST_STAGE: ${{ vars.INNERMOST_STAGE || 'legacy' }}
+        run: python3 tools/build_site.py && python3 tools/build_innermost.py
       - name: Upload Pages artifact
         id: upload
         uses: actions/upload-pages-artifact@v5
